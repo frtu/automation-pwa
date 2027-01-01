@@ -1,0 +1,11 @@
+# Allowlist: nothing enters the build context unless listed.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!engine/package.json
+!app
+app/node_modules
+app/dist
+app/tests

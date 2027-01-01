@@ -1,0 +1,26 @@
+{
+  "name": "@pa/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contract": "./src/api/contract.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@fastify/cookie": "11.1.6",
+    "@fastify/multipart": "10.1.10",
+    "@fastify/rate-limit": "11.3.1",
+    "fastify": "5.12.10",
+    "zod": "4.6.7"
+  }
+}

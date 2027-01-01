@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+# Runtime state stays on the host, only the folder layout is versioned
+runtime/data/*
+runtime/logs/*
+runtime/exchange/**
+!runtime/exchange/**/
+!**/.gitkeep

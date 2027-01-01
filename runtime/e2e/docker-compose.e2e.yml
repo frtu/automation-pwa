@@ -1,0 +1,33 @@
+# Overrides for e2e.sh: scripted model, temporary folders, separate port.
+services:
+  web:
+    ports: !override ['127.0.0.1:${E2E_PORT}:8080']
+  engine:
+    environment:
+      LLM_PROVIDER: custom
+      LLM_MODEL: mock
+      LLM_API_KEY: e2e-provider-key
+      LLM_BASE_URL: http://mock-llm:9999/v1
+    volumes:
+      - ${E2E_DIR}/data:/engine-data
+      - ${E2E_DIR}/exchange/incoming:/exchange/incoming:ro
+      - ${E2E_DIR}/exchange/incoming/uploads:/exchange/incoming/uploads
+      - ${E2E_DIR}/exchange/outgoing:/exchange/outgoing:ro
+      - ${E2E_DIR}/exchange/shared:/exchange/shared:ro
+    depends_on:
+      mock-llm: { condition: service_started }
+  sandbox:
+    volumes:
+      - ${E2E_DIR}/exchange/incoming:/exchange/incoming:ro
+      - ${E2E_DIR}/exchange/outgoing:/exchange/outgoing
+      - ${E2E_DIR}/exchange/shared:/exchange/shared
+  egress-engine:
+    environment:
+      ALLOWED_HOSTS: ''
+      ALLOWED_PRIVATE_HOSTS: mock-llm:9999
+  mock-llm:
+    image: personal-assistant/engine:local
+    command: [node, /mock-llm.ts]
+    init: true
+    volumes: ['../engine/tests/support/mock-llm.ts:/mock-llm.ts:ro']
+    networks: [outbound]

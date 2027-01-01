@@ -1,0 +1,6 @@
+packages:
+  - app
+  - engine
+# Dependency install scripts are denied unless listed here as true.
+allowBuilds:
+  protobufjs: false

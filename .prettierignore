@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+dist
+.specify
+.claude
+runtime/config/seccomp.json
+runtime/data
+runtime/exchange
+personal-assistant-full-coding-agent-prompt.md

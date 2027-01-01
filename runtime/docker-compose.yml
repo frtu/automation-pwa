@@ -1,0 +1,193 @@
+# Run from this directory. Security rationale: ../docs/security.md
+name: personal-assistant
+
+x-hardened: &hardened
+  restart: unless-stopped
+  init: true
+  read_only: true
+  privileged: false
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=./config/seccomp.json
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: '3' }
+
+x-engine-build: &engine-build
+  context: ..
+  dockerfile: engine/Dockerfile
+
+x-egress: &egress
+  <<: *hardened
+  image: personal-assistant/engine:local
+  build: { <<: *engine-build, target: engine }
+  user: '${PUID:-1000}:${PGID:-1000}'
+  command: [node, dist/infrastructure/egress-proxy.js]
+  mem_limit: 128m
+  cpus: 0.5
+  pids_limit: 64
+  healthcheck:
+    test:
+      [
+        CMD,
+        node,
+        -e,
+        "fetch('http://127.0.0.1:3128/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+      ]
+    interval: 30s
+    timeout: 5s
+    start_period: 30s
+    start_interval: 1s
+
+services:
+  # Serves the PWA and forwards /api. The only published port.
+  web:
+    <<: *hardened
+    image: personal-assistant/web:local
+    build: { context: .., dockerfile: app/Dockerfile }
+    ports: ['${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080']
+    networks: [edge, ingress]
+    tmpfs: ['/tmp:size=64m,mode=1777,noexec,nosuid,nodev']
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    depends_on:
+      engine: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/healthz']
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  # API, sessions, permissions and the agent loop. Holds the provider credential.
+  # Never executes commands chosen by the model.
+  engine:
+    <<: *hardened
+    image: personal-assistant/engine:local
+    build: { <<: *engine-build, target: engine }
+    user: '${PUID:-1000}:${PGID:-1000}'
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ACCESS_TOKEN: ${ACCESS_TOKEN:?run scripts/init.sh first}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL in .env}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-128000}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      APPROVAL_TIMEOUT_MINUTES: ${APPROVAL_TIMEOUT_MINUTES:-15}
+      NETWORK_GRANT_MINUTES: ${NETWORK_GRANT_MINUTES:-60}
+      NODE_USE_ENV_PROXY: '1'
+      HTTP_PROXY: http://egress-engine:3128
+      HTTPS_PROXY: http://egress-engine:3128
+      HOME: /tmp
+    networks: [ingress, engine-egress]
+    volumes:
+      - ./data:/engine-data
+      - ./exchange/incoming:/exchange/incoming:ro
+      - ./exchange/incoming/uploads:/exchange/incoming/uploads
+      - ./exchange/outgoing:/exchange/outgoing:ro
+      - ./exchange/shared:/exchange/shared:ro
+      - policy:/policy
+      - sandbox-socket:/run/sandbox:ro
+    tmpfs: ['/tmp:size=64m,mode=1777,noexec,nosuid,nodev']
+    mem_limit: ${ENGINE_MEMORY:-512m}
+    cpus: ${ENGINE_CPUS:-1}
+    pids_limit: 128
+    depends_on:
+      sandbox: { condition: service_healthy }
+      egress-engine: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+
+  # Runs every command and file operation chosen by the model. No credentials, no Engine state,
+  # no network path to the Engine.
+  sandbox:
+    <<: *hardened
+    image: personal-assistant/sandbox:local
+    build: { <<: *engine-build, target: sandbox }
+    user: '${PUID:-1000}:${PGID:-1000}'
+    environment:
+      HOME: /workspace
+      HTTP_PROXY: http://egress-sandbox:3128
+      HTTPS_PROXY: http://egress-sandbox:3128
+      http_proxy: http://egress-sandbox:3128
+      https_proxy: http://egress-sandbox:3128
+      NODE_USE_ENV_PROXY: '1'
+    networks: [sandbox-egress]
+    volumes:
+      - ./exchange/incoming:/exchange/incoming:ro
+      - ./exchange/outgoing:/exchange/outgoing
+      - ./exchange/shared:/exchange/shared
+      - workspace:/workspace
+      - sandbox-socket:/run/sandbox
+    tmpfs: ['/tmp:size=256m,mode=1777,nosuid,nodev']
+    mem_limit: ${SANDBOX_MEMORY:-1g}
+    cpus: ${SANDBOX_CPUS:-2}
+    pids_limit: 256
+    depends_on:
+      egress-sandbox: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD,
+          curl,
+          -fsS,
+          --noproxy,
+          '*',
+          --unix-socket,
+          /run/sandbox/worker.sock,
+          'http://localhost/health',
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+
+  # Outbound access for the Engine: the model provider only.
+  egress-engine:
+    <<: *egress
+    environment:
+      ALLOWED_HOSTS: ${LLM_ALLOWED_HOSTS:-api.anthropic.com}
+      ALLOWED_PRIVATE_HOSTS: ${LLM_ALLOWED_PRIVATE_HOSTS:-}
+    networks: [engine-egress, outbound]
+
+  # Outbound access for the sandbox: package registries and hosts approved by the owner.
+  egress-sandbox:
+    <<: *egress
+    environment:
+      ALLOWED_HOSTS: ${SANDBOX_ALLOWED_HOSTS:-registry.npmjs.org,pypi.org,files.pythonhosted.org}
+      GRANTS_DIR: /policy
+    volumes: ['policy:/policy:ro']
+    networks: [sandbox-egress, outbound]
+
+# `internal` networks have no route outside. `inhibit_ipv4` leaves the host without an address on
+# the bridge, so containers cannot reach host services through the gateway.
+x-internal: &internal
+  internal: true
+  driver_opts: { com.docker.network.bridge.inhibit_ipv4: 'true' }
+
+networks:
+  edge: {}
+  outbound: {}
+  ingress: *internal
+  engine-egress: *internal
+  sandbox-egress: *internal
+
+volumes:
+  workspace: {}
+  policy: {}
+  sandbox-socket: {}
