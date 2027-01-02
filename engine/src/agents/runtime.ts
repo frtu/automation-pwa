@@ -32,6 +32,17 @@ export interface HistoryMessage {
   createdAt: string;
 }
 
+/** Why a provider call failed, as far as the owner can act on it. */
+export type FailureReason =
+  | 'authentication'
+  | 'billing'
+  | 'rate_limit'
+  | 'overloaded'
+  | 'model_not_found'
+  | 'refusal'
+  | 'unreachable'
+  | 'unknown';
+
 export type AgentEvent =
   | { type: 'text.delta'; delta: string }
   /** An assistant message ended. `text` is null if it has nothing to keep. */
@@ -39,4 +50,4 @@ export type AgentEvent =
   | { type: 'tool.start'; toolCallId: string; tool: string }
   | { type: 'tool.end'; toolCallId: string; tool: string; ok: boolean }
   /** `detail` may contain provider internals and is for the log only. */
-  | { type: 'error'; detail: string };
+  | { type: 'error'; reason: FailureReason; detail: string };

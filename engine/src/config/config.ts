@@ -19,6 +19,8 @@ const Env = z
     LLM_API_KEY: optional,
     LLM_BASE_URL: optional.pipe(z.url().optional()),
     LLM_CONTEXT_WINDOW: count(128_000),
+    LLM_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+    LLM_COMPACT_AT_TOKENS: count(180_000),
     DATA_DIR: z.string().default('/engine-data'),
     EXCHANGE_DIR: z.string().default('/exchange'),
     POLICY_DIR: z.string().default('/policy'),

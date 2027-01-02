@@ -13,6 +13,9 @@ All settings are in `runtime/.env`. After a change, run `docker compose up -d`.
 | `LLM_BASE_URL`                   |                      | OpenAI-compatible endpoint, for `custom`                           |
 | `LLM_ALLOWED_PRIVATE_HOSTS`      |                      | `host:port` of a model server on your network                      |
 | `LLM_CONTEXT_WINDOW`             | `128000`             | For `custom`                                                       |
+| `LLM_EFFORT`                     | `medium`             | `low` (fastest) to `high`, `xhigh`, `max` (most thorough)          |
+| `LLM_COMPACT_AT_TOKENS`          | `180000`             | Older messages are summarized above this size                      |
+| `LLM_CACHE_RETENTION`            | `long`               | Prompt cache: `long` is 1 hour, `short` 5 minutes                  |
 | `APP_ENV`, `LOG_LEVEL`           | `production`, `info` |                                                                    |
 | `MAX_UPLOAD_MB`                  | `25`                 |                                                                    |
 | `APPROVAL_TIMEOUT_MINUTES`       | `15`                 |                                                                    |

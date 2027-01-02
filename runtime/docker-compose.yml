@@ -77,12 +77,18 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-128000}
+      LLM_EFFORT: ${LLM_EFFORT:-medium}
+      LLM_COMPACT_AT_TOKENS: ${LLM_COMPACT_AT_TOKENS:-180000}
+      # Read by the Pi SDK.
+      PI_CACHE_RETENTION: ${LLM_CACHE_RETENTION:-long}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
       APPROVAL_TIMEOUT_MINUTES: ${APPROVAL_TIMEOUT_MINUTES:-15}
       NETWORK_GRANT_MINUTES: ${NETWORK_GRANT_MINUTES:-60}
       NODE_USE_ENV_PROXY: '1'
       HTTP_PROXY: http://egress-engine:3128
       HTTPS_PROXY: http://egress-engine:3128
+      # The health check calls the Engine itself; the proxy refuses loopback.
+      NO_PROXY: 127.0.0.1,localhost
       HOME: /tmp
     networks: [ingress, engine-egress]
     volumes:

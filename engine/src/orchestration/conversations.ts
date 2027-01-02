@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { primaryAgent } from '../agents/primary-agent.ts';
-import type { AgentEvent, AgentRuntime, AgentSession } from '../agents/runtime.ts';
+import type { AgentEvent, AgentRuntime, AgentSession, FailureReason } from '../agents/runtime.ts';
 import type {
   Approval,
   ChatMessage,
@@ -17,6 +17,19 @@ import type { ToolRegistry } from '../tools/registry.ts';
 
 const MAX_LOADED = 20;
 const ATTACHMENTS = /\n\n<attached-files>\n([\s\S]*)\n<\/attached-files>$/;
+
+/** What the owner sees. Provider details stay in the log. */
+const FAILURE_TEXT: Record<FailureReason, string> = {
+  authentication: 'The model provider rejected the API key. Check LLM_API_KEY in runtime/.env.',
+  billing: 'The model provider account has no credit left. Add credit, then try again.',
+  rate_limit: 'The model provider is limiting requests. Wait a minute, then try again.',
+  overloaded: 'The model provider is having problems. Try again shortly.',
+  model_not_found: 'The model provider does not offer this model. Check LLM_MODEL in runtime/.env.',
+  refusal: 'The model declined this request. Try rephrasing it.',
+  unreachable:
+    'The model provider could not be reached. Check the connection and LLM_ALLOWED_HOSTS.',
+  unknown: 'The model provider returned an error. Details are in the Engine log.',
+};
 
 interface Live {
   meta: SessionMeta;
@@ -235,11 +248,14 @@ export class Conversations {
         });
         break;
       case 'error':
-        this.deps.log.error({ sessionId: live.meta.id, detail: event.detail }, 'Agent error');
+        this.deps.log.error(
+          { sessionId: live.meta.id, reason: event.reason, detail: event.detail },
+          'Agent error',
+        );
         publish(live, {
           type: 'error',
           code: 'agent_failed',
-          message: 'The model provider returned an error. Details are in the Engine log.',
+          message: FAILURE_TEXT[event.reason],
         });
         break;
     }

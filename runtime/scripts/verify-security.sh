@@ -53,7 +53,7 @@ for s in "${services[@]}"; do
 done
 
 echo "== Mounts"
-mounts() { inspect "$1" '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' | tr ' ' '\n' | sort | xargs; }
+mounts() { inspect "$1" '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' | tr ' ' '\n' | LC_ALL=C sort | xargs; }
 check_mounts() { check "$1: exactly the authorized mounts" test "$(mounts "$1")" = "$2"; }
 check_mounts web ''
 check_mounts engine '/engine-data:true /exchange/incoming/uploads:true /exchange/incoming:false /exchange/outgoing:false /exchange/shared:false /policy:true /run/sandbox:false'

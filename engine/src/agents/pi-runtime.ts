@@ -13,6 +13,7 @@ import {
 import type { Config } from '../config/config.ts';
 import { ConfigError } from '../config/config.ts';
 import { WORKSPACE } from '../tools/sandbox-tools.ts';
+import { classifyFailure } from './provider-failure.ts';
 import type {
   AgentEvent,
   AgentRuntime,
@@ -23,23 +24,40 @@ import type {
 
 type LlmConfig = Pick<
   Config,
-  'LLM_PROVIDER' | 'LLM_MODEL' | 'LLM_API_KEY' | 'LLM_BASE_URL' | 'LLM_CONTEXT_WINDOW' | 'DATA_DIR'
+  | 'LLM_PROVIDER'
+  | 'LLM_MODEL'
+  | 'LLM_API_KEY'
+  | 'LLM_BASE_URL'
+  | 'LLM_CONTEXT_WINDOW'
+  | 'LLM_EFFORT'
+  | 'LLM_COMPACT_AT_TOKENS'
+  | 'DATA_DIR'
 >;
+
+/** Pi's default: room for the answer that follows. */
+const MIN_RESERVE_TOKENS = 16_384;
+
+/** Pi compacts once the context exceeds its window minus this reserve. */
+export const compactionReserve = (contextWindow: number, compactAt: number): number =>
+  Math.max(MIN_RESERVE_TOKENS, contextWindow - compactAt);
 
 /** Adapter for the Pi Coding Agent SDK. */
 export class PiRuntime implements AgentRuntime {
   private readonly models: ModelRuntime;
   private readonly model: NonNullable<CreateAgentSessionOptions['model']>;
   private readonly agentDir: string;
+  private readonly config: LlmConfig;
 
   private constructor(
     models: ModelRuntime,
     model: NonNullable<CreateAgentSessionOptions['model']>,
     agentDir: string,
+    config: LlmConfig,
   ) {
     this.models = models;
     this.model = model;
     this.agentDir = agentDir;
+    this.config = config;
   }
 
   static async create(config: LlmConfig): Promise<PiRuntime> {
@@ -75,7 +93,7 @@ export class PiRuntime implements AgentRuntime {
     if (!model) {
       throw new ConfigError(`LLM_MODEL: unknown model "${modelId}" for provider "${provider}"`);
     }
-    return new PiRuntime(models, model, agentDir);
+    return new PiRuntime(models, model, agentDir, config);
   }
 
   async openSession(options: OpenSessionOptions): Promise<AgentSession> {
@@ -96,11 +114,21 @@ export class PiRuntime implements AgentRuntime {
       agentDir: this.agentDir,
       model: this.model,
       modelRuntime: this.models,
+      // Explicit, so a change also applies to existing conversations. Pi clamps it to the model.
+      thinkingLevel: this.config.LLM_EFFORT,
       // Same-named custom tools replace Pi's local ones; the allowlist excludes everything else.
       tools: customTools.map((tool) => tool.name),
       customTools,
       resourceLoader: isolatedResources(options.agent.instructions),
-      settingsManager: SettingsManager.inMemory({ retry: { enabled: true, maxRetries: 2 } }),
+      settingsManager: SettingsManager.inMemory({
+        retry: { enabled: true, maxRetries: 2 },
+        compaction: {
+          reserveTokens: compactionReserve(
+            this.model.contextWindow,
+            this.config.LLM_COMPACT_AT_TOKENS,
+          ),
+        },
+      }),
       sessionManager: SessionManager.continueRecent(WORKSPACE, options.directory),
     });
     return new PiAgentSession(session);
@@ -110,7 +138,7 @@ export class PiRuntime implements AgentRuntime {
 class PiAgentSession implements AgentSession {
   private readonly session: PiSession;
   private readonly listeners = new Set<(event: AgentEvent) => void>();
-  private failure: string | undefined;
+  private failure: { detail: string; stopReason?: string | undefined } | undefined;
 
   constructor(session: PiSession) {
     this.session = session;
@@ -125,7 +153,10 @@ class PiAgentSession implements AgentSession {
           if (event.message.role === 'assistant') {
             const isFailed = event.message.stopReason === 'error';
             this.failure = isFailed
-              ? (event.message.errorMessage ?? 'Unknown provider error')
+              ? {
+                  detail: event.message.errorMessage ?? 'Unknown provider error',
+                  stopReason: event.message.rawStopReason,
+                }
               : undefined;
             this.emit({ type: 'text.end', text: isFailed ? null : textOf(event.message.content) });
           }
@@ -162,10 +193,13 @@ class PiAgentSession implements AgentSession {
     try {
       await this.session.prompt(text, { expandPromptTemplates: false });
     } catch (error) {
-      this.failure = error instanceof Error ? error.message : String(error);
+      this.failure = { detail: error instanceof Error ? error.message : String(error) };
     }
     // Reported once, after Pi has exhausted its retries.
-    if (this.failure !== undefined) this.emit({ type: 'error', detail: this.failure });
+    if (this.failure !== undefined) {
+      const { detail, stopReason } = this.failure;
+      this.emit({ type: 'error', reason: classifyFailure(detail, stopReason), detail });
+    }
   }
 
   async abort(): Promise<void> {
