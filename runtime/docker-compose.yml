@@ -87,8 +87,9 @@ services:
       NODE_USE_ENV_PROXY: '1'
       HTTP_PROXY: http://egress-engine:3128
       HTTPS_PROXY: http://egress-engine:3128
-      # The health check calls the Engine itself; the proxy refuses loopback.
-      NO_PROXY: 127.0.0.1,localhost
+      # The health check calls the Engine itself;
+      # Keep loopback (the healthcheck) out of the proxy; the egress proxy denies private hosts.
+      NO_PROXY: 127.0.0.1,localhost,::1
       HOME: /tmp
     networks: [ingress, engine-egress]
     volumes:
